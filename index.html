@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vibe – video ngắn</title>
+<style>
+:root{--bg:#27104d;--fg:#fff;--card:#3a1d6b;--hot:#ffcf3f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:20px 16px;display:grid;gap:20px}
+h1{margin:0;font-size:40px;letter-spacing:-.03em}
+.wrap{display:grid;gap:20px;grid-template-columns:minmax(0,360px) 1fr;align-items:start}
+@media(max-width:680px){.wrap{grid-template-columns:1fr}}
+#player{min-height:420px;background:#000;border-radius:16px;overflow:hidden;display:grid;place-items:center;text-align:center}
+#player iframe.tt{width:100%;height:640px;border:0}
+button,input,a.btn{font:inherit;border-radius:10px;border:0;padding:10px 14px}
+button,a.btn{background:var(--hot);color:#27104d;font-weight:700;cursor:pointer;text-decoration:none}
+form,.row{display:flex;gap:8px;flex-wrap:wrap}
+input{flex:1;min-width:0}
+ol{padding-left:24px}
+li button{background:var(--card);color:var(--fg);width:100%;text-align:left;margin:3px 0}
+li button[aria-current]{background:var(--hot);color:#27104d}
+</style>
+</head>
+<body>
+<main>
+<h1>Vibe</h1>
+<form id="add"><input id="link" type="url" required placeholder="Dán link Reel Facebook hoặc video TikTok" aria-label="Link video"><button>Thêm video</button></form>
+<div id="msg" role="status"></div>
+<div class="wrap">
+<div>
+<div id="player"><button id="start">▶ Phát danh sách</button></div>
+<div class="row" style="margin-top:10px">
+<button id="next">Bài tiếp</button>
+<button id="again" hidden>Xem lại từ đầu</button>
+<a id="src" class="btn" target="_blank" rel="noopener" hidden>Xem ở trang gốc</a>
+</div>
+</div>
+<ol id="list"></ol>
+</div>
+</main>
+<div id="fb-root"></div>
+<script>
+const $=id=>document.getElementById(id);
+const defaults=["2092797744773717","2150552139163298","1215220184382257","1988254585914122","2418329995598627"].map(i=>"https://www.facebook.com/reel/"+i).concat(["1A92cYiqwM","1ATSAA7RMK","1AV2xTrZ4b","1Z7PwpqBKs","18zYuVwnei"].map(i=>"https://www.facebook.com/share/r/"+i+"/"));
+let added=[];try{added=JSON.parse(localStorage.getItem("vibe")||"[]")}catch{}
+let list=[...new Set([...defaults,...added])],cur=-1,subs=[],guard=0;
+
+function draw(){
+  $("list").replaceChildren(...list.map((u,i)=>{
+    const li=document.createElement("li"),b=document.createElement("button");
+    b.textContent=(u.includes("tiktok")?"TikTok ":"Facebook ")+(i+1);
+    if(i===cur)b.setAttribute("aria-current","true");
+    b.onclick=()=>play(i);li.append(b);return li;
+  }));
+}
+function next(){
+  if(cur<list.length-1){play(cur+1);return}
+  clearTimeout(guard);
+  $("again").hidden=false;$("msg").textContent="Đã hết danh sách.";
+}
+function play(i){
+  cur=i;subs.forEach(s=>s.release());subs=[];
+  clearTimeout(guard);$("again").hidden=true;$("msg").textContent="";
+  const url=list[i],box=$("player");
+  $("src").href=url;$("src").hidden=false;box.replaceChildren();
+  const tt=url.match(/tiktok\.com\/.*video\/(\d+)/);
+  if(tt){
+    const f=document.createElement("iframe");f.className="tt";f.allow="autoplay; fullscreen";
+    f.src="https://www.tiktok.com/player/v1/"+tt[1]+"?autoplay=1&controls=1";box.append(f);
+  }else if(window.FB){
+    const d=document.createElement("div");d.className="fb-video";d.id="v"+i+"-"+Date.now();
+    Object.assign(d.dataset,{href:url,width:"340",autoplay:"true",allowfullscreen:"true"});
+    box.append(d);FB.XFBML.parse(box);
+  }else box.textContent="Chưa tải được trình phát Facebook. Hãy bấm Xem ở trang gốc.";
+  // Facebook không tải được video thì chuyển bài.
+  if(!tt&&window.FB)guard=setTimeout(()=>{next();if(i<list.length-1)$("msg").textContent="Video "+(i+1)+" không phát được, đã bỏ qua."},12000);
+  draw();
+}
+addEventListener("message",e=>{
+  const f=document.querySelector("#player iframe.tt");
+  if(!f||e.source!==f.contentWindow||e.origin!=="https://www.tiktok.com")return;
+  const d=e.data||{};
+  if(d.type==="onPlayerReady")f.contentWindow.postMessage({"x-tiktok-player":true,type:"unMute"},e.origin);
+  if(d.type==="onStateChange"&&d.value===0)next();
+});
+window.fbAsyncInit=()=>{
+  FB.init({xfbml:false,version:"v21.0"});
+  FB.Event.subscribe("xfbml.ready",m=>{
+    if(m.type!=="video"||!$("player").querySelector("#"+CSS.escape(m.id)))return;
+    clearTimeout(guard);
+    let started=false;
+    subs.push(m.instance.subscribe("startedPlaying",()=>started=true),m.instance.subscribe("finishedPlaying",next));
+    m.instance.unmute();m.instance.play();
+    const at=cur;
+    setTimeout(()=>{if(!started&&cur===at){m.instance.mute();m.instance.play()}},3000);
+  });
+};
+$("next").onclick=next;
+$("start").onclick=()=>play(0);
+$("again").onclick=()=>play(0);
+$("add").onsubmit=e=>{
+  e.preventDefault();
+  let u;try{u=new URL($("link").value)}catch{return}
+  const h=u.hostname.replace(/^(www|m)\./,"");
+  const ok=(h==="facebook.com"&&/^\/(reel|watch|[^/]+\/videos)/.test(u.pathname))||(h==="tiktok.com"&&/\/video\/\d+/.test(u.pathname));
+  if(!ok){$("msg").textContent="Hãy dùng link đầy đủ: facebook.com/reel/… hoặc tiktok.com/@tên/video/…";return}
+  const url=u.href;
+  if(list.includes(url)){$("msg").textContent="Video này đã có trong danh sách.";return}
+  list.push(url);added.push(url);
+  try{localStorage.setItem("vibe",JSON.stringify(added))}catch{}
+  $("msg").textContent="Đã thêm.";$("link").value="";draw();
+};
+draw();
+</script>
+<script async defer crossorigin="anonymous" src="https://connect.facebook.net/vi_VN/sdk.js"></script>
+</body>
+</html>
